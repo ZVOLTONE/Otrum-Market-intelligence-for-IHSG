@@ -88,7 +88,7 @@ async function getUserProfile(
   return newUser;
 }
 
-function getAuthError(code: string): string {
+function getAuthError(code: string | undefined): string {
   switch (code) {
     case 'auth/invalid-credential':
     case 'auth/user-not-found':
@@ -110,6 +110,15 @@ function getAuthError(code: string): string {
     case 'auth/network-request-failed':
       return 'Koneksi internet bermasalah.';
 
+    case 'permission-denied':
+      return 'Akses database ditolak. Periksa aturan keamanan Firestore.';
+
+    case 'unavailable':
+      return 'Database sedang tidak tersedia. Coba lagi nanti.';
+
+    case 'deadline-exceeded':
+      return 'Koneksi ke database terlalu lama. Periksa internet lalu coba lagi.';
+
     default:
       return 'Terjadi kesalahan autentikasi.';
   }
@@ -128,6 +137,9 @@ export function useAuth(): AuthHook {
       auth,
       async (firebaseUser) => {
         if (!firebaseUser) {
+          // Ignore an older signed-out event if a new sign-in already started.
+          if (auth.currentUser) return;
+
           setAuth({
             user: null,
             isLoading: false,
@@ -143,17 +155,27 @@ export function useAuth(): AuthHook {
             firebaseUser.email ?? ''
           );
 
+          // Profile reads can finish after logout or after another account signs in.
+          if (auth.currentUser?.uid !== firebaseUser.uid) return;
+
           setAuth({
             user,
             isLoading: false,
             error: null,
             isAuthenticated: true,
           });
-        } catch {
+        } catch (err: unknown) {
+          if (auth.currentUser?.uid !== firebaseUser.uid) return;
+
+          const code =
+            typeof err === 'object' && err !== null && 'code' in err
+              ? String(err.code)
+              : undefined;
+
           setAuth((prev) => ({
             ...prev,
             isLoading: false,
-            error: 'Gagal mengambil profil pengguna.',
+            error: getAuthError(code),
           }));
         }
       }
@@ -193,8 +215,12 @@ export function useAuth(): AuthHook {
         });
 
         return { success: true, user };
-      } catch (err: any) {
-        const message = getAuthError(err.code);
+      } catch (err: unknown) {
+        const code =
+          typeof err === 'object' && err !== null && 'code' in err
+            ? String(err.code)
+            : undefined;
+        const message = getAuthError(code);
 
         setAuth({
           user: null,
@@ -236,12 +262,39 @@ export function useAuth(): AuthHook {
           createdAt: new Date().toISOString(),
         };
 
-        await setDoc(doc(db, 'users', user.id), {
-          name: user.name,
-          email: user.email,
-          role: user.role,
-          createdAt: user.createdAt,
-        });
+        try {
+          await setDoc(doc(db, 'users', user.id), {
+            name: user.name,
+            email: user.email,
+            role: user.role,
+            createdAt: user.createdAt,
+          });
+        } catch (profileError: unknown) {
+          // Firebase Auth has already created the account. Sign out so the UI
+          // does not treat a failed profile write as a successful registration.
+          await signOut(auth);
+
+          const code =
+            typeof profileError === 'object' &&
+            profileError !== null &&
+            'code' in profileError
+              ? String(profileError.code)
+              : undefined;
+          const databaseError = getAuthError(code);
+          const message =
+            databaseError === 'Terjadi kesalahan autentikasi.'
+              ? 'Akun berhasil dibuat, tetapi profil database gagal disimpan. Silakan coba masuk kembali.'
+              : `Akun berhasil dibuat, tetapi profil database gagal disimpan. ${databaseError}`;
+
+          setAuth({
+            user: null,
+            isLoading: false,
+            error: message,
+            isAuthenticated: false,
+          });
+
+          return { success: false, error: message };
+        }
 
         // Mempertahankan perilaku lama:
         // setelah register, pengguna kembali ke halaman login.
@@ -255,8 +308,12 @@ export function useAuth(): AuthHook {
         });
 
         return { success: true, user };
-      } catch (err: any) {
-        const message = getAuthError(err.code);
+      } catch (err: unknown) {
+        const code =
+          typeof err === 'object' && err !== null && 'code' in err
+            ? String(err.code)
+            : undefined;
+        const message = getAuthError(code);
 
         setAuth((prev) => ({
           ...prev,
