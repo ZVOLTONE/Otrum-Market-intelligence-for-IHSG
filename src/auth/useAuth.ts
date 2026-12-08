@@ -1,14 +1,20 @@
-import { useState, useCallback } from 'react';
-import SEED_USERS from '../data/users.json';
 
-interface RawUser {
-  id: string;
-  name: string;
-  email: string;
-  password: string;
-  role: string;
-  createdAt: string;
-}
+import { useState, useCallback, useEffect } from 'react';
+
+import {
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  signOut,
+  onAuthStateChanged,
+} from 'firebase/auth';
+
+import {
+  doc,
+  getDoc,
+  setDoc,
+} from 'firebase/firestore';
+
+import { auth, db } from '../config/firebase';
 
 export interface SafeUser {
   id: string;
@@ -36,113 +42,259 @@ export type RegisterResult =
 export interface AuthHook {
   auth: AuthState;
   login: (email: string, password: string) => Promise<LoginResult>;
-  register: (name: string, email: string, password: string) => Promise<RegisterResult>;
-  logout: () => void;
+  register: (
+    name: string,
+    email: string,
+    password: string
+  ) => Promise<RegisterResult>;
+  logout: () => Promise<void>;
   clearError: () => void;
 }
 
-const mockDb: RawUser[] = [...(SEED_USERS as RawUser[])];
+async function getUserProfile(
+  uid: string,
+  email: string
+): Promise<SafeUser> {
+  const userRef = doc(db, 'users', uid);
+  const userSnap = await getDoc(userRef);
 
-async function authenticateUser(email: string, password: string): Promise<SafeUser> {
-  await new Promise<void>((resolve) => setTimeout(resolve, 800));
+  if (userSnap.exists()) {
+    const data = userSnap.data();
 
-  const normalizedEmail = email.trim().toLowerCase();
-
-  const match = mockDb.find(
-    (u) =>
-      u.email.toLowerCase() === normalizedEmail &&
-      u.password === password
-  );
-
-  if (!match) {
-    throw new Error('Email atau kata sandi tidak valid.');
+    return {
+      id: uid,
+      name: data.name ?? email.split('@')[0],
+      email,
+      role: data.role ?? 'investor',
+      createdAt: data.createdAt ?? new Date().toISOString(),
+    };
   }
 
-  const { password: _pw, ...safeUser } = match;
-  return safeUser;
-}
-
-async function registerUser(name: string, email: string, password: string): Promise<SafeUser> {
-  await new Promise<void>((resolve) => setTimeout(resolve, 1000));
-
-  const normalizedEmail = email.trim().toLowerCase();
-
-  const exists = mockDb.some(
-    (u) => u.email.toLowerCase() === normalizedEmail
-  );
-
-  if (exists) {
-    throw new Error('Email sudah terdaftar. Silakan gunakan email lain.');
-  }
-
-  const newUser: RawUser = {
-    id: `usr_${Date.now()}`,
-    name: name.trim(),
-    email: normalizedEmail,
-    password,
+  const newUser: SafeUser = {
+    id: uid,
+    name: email.split('@')[0],
+    email,
     role: 'investor',
     createdAt: new Date().toISOString(),
   };
 
-  mockDb.push(newUser);
+  await setDoc(userRef, {
+    name: newUser.name,
+    email: newUser.email,
+    role: newUser.role,
+    createdAt: newUser.createdAt,
+  });
 
-  const { password: _pw, ...safeUser } = newUser;
-  return safeUser;
+  return newUser;
+}
+
+function getAuthError(code: string): string {
+  switch (code) {
+    case 'auth/invalid-credential':
+    case 'auth/user-not-found':
+    case 'auth/wrong-password':
+      return 'Email atau kata sandi tidak valid.';
+
+    case 'auth/email-already-in-use':
+      return 'Email sudah terdaftar.';
+
+    case 'auth/invalid-email':
+      return 'Format email tidak valid.';
+
+    case 'auth/weak-password':
+      return 'Kata sandi terlalu lemah.';
+
+    case 'auth/too-many-requests':
+      return 'Terlalu banyak percobaan. Coba lagi nanti.';
+
+    case 'auth/network-request-failed':
+      return 'Koneksi internet bermasalah.';
+
+    default:
+      return 'Terjadi kesalahan autentikasi.';
+  }
 }
 
 export function useAuth(): AuthHook {
-  const [auth, setAuth] = useState<AuthState>({
+  const [authState, setAuth] = useState<AuthState>({
     user: null,
-    isLoading: false,
+    isLoading: true,
     error: null,
     isAuthenticated: false,
   });
 
-  const login = useCallback(async (email: string, password: string): Promise<LoginResult> => {
-    setAuth((prev) => ({ ...prev, isLoading: true, error: null }));
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(
+      auth,
+      async (firebaseUser) => {
+        if (!firebaseUser) {
+          setAuth({
+            user: null,
+            isLoading: false,
+            error: null,
+            isAuthenticated: false,
+          });
+          return;
+        }
 
-    try {
-      const user = await authenticateUser(email, password);
-      setAuth({ user, isLoading: false, error: null, isAuthenticated: true });
-      return { success: true, user };
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Terjadi kesalahan. Coba lagi.';
-      setAuth((prev) => ({
-        ...prev,
-        isLoading: false,
-        error: message,
-        isAuthenticated: false,
-      }));
-      return { success: false, error: message };
-    }
+        try {
+          const user = await getUserProfile(
+            firebaseUser.uid,
+            firebaseUser.email ?? ''
+          );
+
+          setAuth({
+            user,
+            isLoading: false,
+            error: null,
+            isAuthenticated: true,
+          });
+        } catch {
+          setAuth((prev) => ({
+            ...prev,
+            isLoading: false,
+            error: 'Gagal mengambil profil pengguna.',
+          }));
+        }
+      }
+    );
+
+    return unsubscribe;
   }, []);
 
-  const register = useCallback(async (name: string, email: string, password: string): Promise<RegisterResult> => {
-    setAuth((prev) => ({ ...prev, isLoading: true, error: null }));
-
-    try {
-      const user = await registerUser(name, email, password);
-      setAuth({ user: null, isLoading: false, error: null, isAuthenticated: false });
-      return { success: true, user };
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Terjadi kesalahan. Coba lagi.';
+  const login = useCallback(
+    async (
+      email: string,
+      password: string
+    ): Promise<LoginResult> => {
       setAuth((prev) => ({
         ...prev,
-        isLoading: false,
-        error: message,
-        isAuthenticated: false,
+        isLoading: true,
+        error: null,
       }));
-      return { success: false, error: message };
-    }
-  }, []);
 
-  const logout = useCallback(() => {
-    setAuth({ user: null, isLoading: false, error: null, isAuthenticated: false });
+      try {
+        const credential = await signInWithEmailAndPassword(
+          auth,
+          email.trim().toLowerCase(),
+          password
+        );
+
+        const user = await getUserProfile(
+          credential.user.uid,
+          credential.user.email ?? ''
+        );
+
+        setAuth({
+          user,
+          isLoading: false,
+          error: null,
+          isAuthenticated: true,
+        });
+
+        return { success: true, user };
+      } catch (err: any) {
+        const message = getAuthError(err.code);
+
+        setAuth({
+          user: null,
+          isLoading: false,
+          error: message,
+          isAuthenticated: false,
+        });
+
+        return { success: false, error: message };
+      }
+    },
+    []
+  );
+
+  const register = useCallback(
+    async (
+      name: string,
+      email: string,
+      password: string
+    ): Promise<RegisterResult> => {
+      setAuth((prev) => ({
+        ...prev,
+        isLoading: true,
+        error: null,
+      }));
+
+      try {
+        const credential = await createUserWithEmailAndPassword(
+          auth,
+          email.trim().toLowerCase(),
+          password
+        );
+
+        const user: SafeUser = {
+          id: credential.user.uid,
+          name: name.trim(),
+          email: credential.user.email ?? email.trim().toLowerCase(),
+          role: 'investor',
+          createdAt: new Date().toISOString(),
+        };
+
+        await setDoc(doc(db, 'users', user.id), {
+          name: user.name,
+          email: user.email,
+          role: user.role,
+          createdAt: user.createdAt,
+        });
+
+        // Mempertahankan perilaku lama:
+        // setelah register, pengguna kembali ke halaman login.
+        await signOut(auth);
+
+        setAuth({
+          user: null,
+          isLoading: false,
+          error: null,
+          isAuthenticated: false,
+        });
+
+        return { success: true, user };
+      } catch (err: any) {
+        const message = getAuthError(err.code);
+
+        setAuth((prev) => ({
+          ...prev,
+          isLoading: false,
+          error: message,
+          isAuthenticated: false,
+        }));
+
+        return { success: false, error: message };
+      }
+    },
+    []
+  );
+
+  const logout = useCallback(async (): Promise<void> => {
+    try {
+      await signOut(auth);
+    } catch {
+      setAuth((prev) => ({
+        ...prev,
+        error: 'Gagal logout. Silakan coba lagi.',
+      }));
+      throw new Error('Logout gagal.');
+    }
   }, []);
 
   const clearError = useCallback(() => {
-    setAuth((prev) => ({ ...prev, error: null }));
+    setAuth((prev) => ({
+      ...prev,
+      error: null,
+    }));
   }, []);
 
-  return { auth, login, register, logout, clearError };
+  return {
+    auth: authState,
+    login,
+    register,
+    logout,
+    clearError,
+  };
 }

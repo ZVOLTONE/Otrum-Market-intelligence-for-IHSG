@@ -1,3 +1,4 @@
+
 import React, { useState } from 'react';
 import {
   View,
@@ -13,10 +14,20 @@ import {
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import {
+  sendPasswordResetEmail,
+} from 'firebase/auth';
+
 import type { AuthHook } from '../auth/useAuth';
+import { auth } from '../config/firebase';
 
 const LOGO = require('../../assets/Logo.png');
 const DUMMY_IMG = require('../../assets/dummy.png');
+
+interface ErrorBannerProps {
+  message: string;
+  onDismiss: () => void;
+}
 
 function SecureBadge(): React.ReactElement {
   return (
@@ -29,22 +40,27 @@ function SecureBadge(): React.ReactElement {
   );
 }
 
-interface ErrorBannerProps {
-  message: string;
-  onDismiss: () => void;
-}
-
-function ErrorBanner({ message, onDismiss }: ErrorBannerProps): React.ReactElement {
+function ErrorBanner({
+  message,
+  onDismiss,
+}: ErrorBannerProps): React.ReactElement {
   return (
     <View className="flex-row items-start gap-2 px-4 py-3 rounded-xl bg-error-container">
       <View className="mt-0.5">
         <View className="w-2 h-2 rounded-full bg-on-error-container" />
       </View>
+
       <Text className="flex-1 text-body-default text-on-error-container leading-5">
         {message}
       </Text>
-      <TouchableOpacity onPress={onDismiss} hitSlop={{ top: 8, right: 8, bottom: 8, left: 8 }}>
-        <Text className="text-headline-sm text-on-error-container">✕</Text>
+
+      <TouchableOpacity
+        onPress={onDismiss}
+        hitSlop={{ top: 8, right: 8, bottom: 8, left: 8 }}
+      >
+        <Text className="text-headline-sm text-on-error-container">
+          ✕
+        </Text>
       </TouchableOpacity>
     </View>
   );
@@ -77,11 +93,14 @@ function FormInput({
 }: FormInputProps): React.ReactElement {
   return (
     <View className="gap-1">
-      <Text className="text-headline-sm text-on-surface">{label}</Text>
+      <Text className="text-headline-sm text-on-surface">
+        {label}
+      </Text>
+
       <View
-        className={`flex-row items-center rounded-xl bg-surface-container-lowest
-          border ${hasError ? 'border-error' : 'border-transparent'}
-        `}
+        className={`flex-row items-center rounded-xl bg-surface-container-lowest border ${
+          hasError ? 'border-error' : 'border-transparent'
+        }`}
       >
         <TextInput
           value={value}
@@ -96,6 +115,7 @@ function FormInput({
           className="flex-1 h-12 px-4 text-body-default text-on-surface"
           style={{ fontFamily: undefined }}
         />
+
         {rightSlot}
       </View>
     </View>
@@ -107,8 +127,11 @@ export interface LoginScreenProps {
   onNavigate: (screen: string) => void;
 }
 
-export default function LoginScreen({ authHook, onNavigate }: LoginScreenProps): React.ReactElement {
-  const { auth, login, clearError } = authHook;
+export default function LoginScreen({
+  authHook,
+  onNavigate,
+}: LoginScreenProps): React.ReactElement {
+  const { auth: authState, login, clearError } = authHook;
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -117,13 +140,22 @@ export default function LoginScreen({ authHook, onNavigate }: LoginScreenProps):
 
   const [emailError, setEmailError] = useState('');
   const [passwordError, setPasswordError] = useState('');
+  const [isResetting, setIsResetting] = useState(false);
 
   const [scaleAnim] = useState(() => new Animated.Value(1));
 
   function animatePress(): void {
     Animated.sequence([
-      Animated.timing(scaleAnim, { toValue: 0.97, duration: 80, useNativeDriver: true }),
-      Animated.timing(scaleAnim, { toValue: 1, duration: 80, useNativeDriver: true }),
+      Animated.timing(scaleAnim, {
+        toValue: 0.97,
+        duration: 80,
+        useNativeDriver: true,
+      }),
+      Animated.timing(scaleAnim, {
+        toValue: 1,
+        duration: 80,
+        useNativeDriver: true,
+      }),
     ]).start();
   }
 
@@ -132,11 +164,14 @@ export default function LoginScreen({ authHook, onNavigate }: LoginScreenProps):
       setEmailError('Email wajib diisi.');
       return false;
     }
+
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
     if (!emailRegex.test(val.trim())) {
       setEmailError('Format email tidak valid.');
       return false;
     }
+
     setEmailError('');
     return true;
   }
@@ -146,10 +181,12 @@ export default function LoginScreen({ authHook, onNavigate }: LoginScreenProps):
       setPasswordError('Kata sandi wajib diisi.');
       return false;
     }
+
     if (val.length < 6) {
       setPasswordError('Kata sandi minimal 6 karakter.');
       return false;
     }
+
     setPasswordError('');
     return true;
   }
@@ -157,10 +194,51 @@ export default function LoginScreen({ authHook, onNavigate }: LoginScreenProps):
   async function handleSubmit(): Promise<void> {
     const emailOk = validateEmail(email);
     const passwordOk = validatePassword(password);
-    if (!emailOk || !passwordOk) return;
+
+    if (!emailOk || !passwordOk || authState.isLoading) {
+      return;
+    }
 
     animatePress();
-    await login(email, password);
+
+    const result = await login(
+      email.trim().toLowerCase(),
+      password
+    );
+
+    if (result.success) {
+      setEmailError('');
+      setPasswordError('');
+    }
+  }
+
+  async function handleForgotPassword(): Promise<void> {
+    if (!validateEmail(email)) {
+      return;
+    }
+
+    setIsResetting(true);
+    clearError();
+
+    try {
+      await sendPasswordResetEmail(
+        auth,
+        email.trim().toLowerCase()
+      );
+
+      setEmailError('');
+    } catch (err: any) {
+      const message =
+        err.code === 'auth/user-not-found'
+          ? 'Akun dengan email tersebut tidak ditemukan.'
+          : err.code === 'auth/invalid-email'
+          ? 'Format email tidak valid.'
+          : 'Gagal mengirim email reset password. Coba lagi.';
+
+      setEmailError(message);
+    } finally {
+      setIsResetting(false);
+    }
   }
 
   function goToRegister(): void {
@@ -171,7 +249,10 @@ export default function LoginScreen({ authHook, onNavigate }: LoginScreenProps):
   }
 
   return (
-    <SafeAreaView className="flex-1 bg-surface" edges={['top', 'bottom']}>
+    <SafeAreaView
+      className="flex-1 bg-surface"
+      edges={['top', 'bottom']}
+    >
       <StatusBar style="light" />
 
       <View className="flex-row items-center justify-between px-margin h-14">
@@ -181,6 +262,7 @@ export default function LoginScreen({ authHook, onNavigate }: LoginScreenProps):
             className="w-7 h-7 rounded-full"
             resizeMode="contain"
           />
+
           <Text className="text-headline-sm text-on-surface tracking-tight font-semibold">
             OTRUM
           </Text>
@@ -206,6 +288,7 @@ export default function LoginScreen({ authHook, onNavigate }: LoginScreenProps):
                 className="absolute w-12 h-12 rounded-full bg-primary-container opacity-30"
                 style={{ transform: [{ scale: 1.4 }] }}
               />
+
               <Image
                 source={LOGO}
                 className="w-12 h-12 rounded-full"
@@ -216,6 +299,7 @@ export default function LoginScreen({ authHook, onNavigate }: LoginScreenProps):
             <Text className="text-headline-lg text-on-surface tracking-tight font-semibold text-center">
               Selamat Datang Kembali
             </Text>
+
             <Text className="text-body-default text-on-surface-variant text-center max-w-xs">
               Masuk untuk mengakses analisis fundamental IDX
             </Text>
@@ -227,8 +311,14 @@ export default function LoginScreen({ authHook, onNavigate }: LoginScreenProps):
               value={email}
               onChangeText={(val) => {
                 setEmail(val);
-                if (emailError) validateEmail(val);
-                if (auth.error) clearError();
+
+                if (emailError) {
+                  setEmailError('');
+                }
+
+                if (authState.error) {
+                  clearError();
+                }
               }}
               placeholder="nama@email.com"
               keyboardType="email-address"
@@ -237,8 +327,11 @@ export default function LoginScreen({ authHook, onNavigate }: LoginScreenProps):
               hasError={!!emailError}
               rightSlot={null}
             />
+
             {!!emailError && (
-              <Text className="text-body-compact text-error -mt-2">{emailError}</Text>
+              <Text className="text-body-compact text-error -mt-2">
+                {emailError}
+              </Text>
             )}
 
             <FormInput
@@ -246,8 +339,14 @@ export default function LoginScreen({ authHook, onNavigate }: LoginScreenProps):
               value={password}
               onChangeText={(val) => {
                 setPassword(val);
-                if (passwordError) validatePassword(val);
-                if (auth.error) clearError();
+
+                if (passwordError) {
+                  validatePassword(val);
+                }
+
+                if (authState.error) {
+                  clearError();
+                }
               }}
               placeholder="••••••••"
               secureTextEntry={!showPassword}
@@ -257,20 +356,34 @@ export default function LoginScreen({ authHook, onNavigate }: LoginScreenProps):
                 <TouchableOpacity
                   onPress={() => setShowPassword((v) => !v)}
                   className="px-3 py-2"
-                  hitSlop={{ top: 8, right: 8, bottom: 8, left: 8 }}
-                  accessibilityLabel={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                  hitSlop={{
+                    top: 8,
+                    right: 8,
+                    bottom: 8,
+                    left: 8,
+                  }}
+                  accessibilityLabel={
+                    showPassword
+                      ? 'Sembunyikan kata sandi'
+                      : 'Tampilkan kata sandi'
+                  }
                 >
                   <Image
                     source={DUMMY_IMG}
                     className="w-5 h-5"
                     resizeMode="contain"
-                    style={{ opacity: showPassword ? 1 : 0.4 }}
+                    style={{
+                      opacity: showPassword ? 1 : 0.4,
+                    }}
                   />
                 </TouchableOpacity>
               }
             />
+
             {!!passwordError && (
-              <Text className="text-body-compact text-error -mt-2">{passwordError}</Text>
+              <Text className="text-body-compact text-error -mt-2">
+                {passwordError}
+              </Text>
             )}
 
             <View className="flex-row items-center justify-between">
@@ -287,38 +400,62 @@ export default function LoginScreen({ authHook, onNavigate }: LoginScreenProps):
                   }`}
                 >
                   {rememberMe && (
-                    <Text className="text-on-primary text-[10px] leading-none">✓</Text>
+                    <Text className="text-on-primary text-[10px] leading-none">
+                      ✓
+                    </Text>
                   )}
                 </View>
-                <Text className="text-body-compact text-on-surface">Ingat Saya</Text>
+
+                <Text className="text-body-compact text-on-surface">
+                  Ingat Saya
+                </Text>
               </TouchableOpacity>
 
-              <TouchableOpacity activeOpacity={0.7}>
-                <Text className="text-body-compact text-primary">Lupa Sandi?</Text>
+              <TouchableOpacity
+                activeOpacity={0.7}
+                onPress={handleForgotPassword}
+                disabled={isResetting}
+              >
+                <Text className="text-body-compact text-primary">
+                  {isResetting ? 'Mengirim...' : 'Lupa Sandi?'}
+                </Text>
               </TouchableOpacity>
             </View>
 
-            {!!auth.error && (
-              <ErrorBanner message={auth.error} onDismiss={clearError} />
+            {!!authState.error && (
+              <ErrorBanner
+                message={authState.error}
+                onDismiss={clearError}
+              />
             )}
 
-            <Animated.View style={{ transform: [{ scale: scaleAnim }] }}>
+            <Animated.View
+              style={{ transform: [{ scale: scaleAnim }] }}
+            >
               <TouchableOpacity
                 onPress={handleSubmit}
-                disabled={auth.isLoading}
+                disabled={authState.isLoading}
                 activeOpacity={0.85}
-                className={`h-12 rounded-xl flex-row items-center justify-center gap-2 shadow-sm
-                  ${auth.isLoading ? 'bg-primary-container/60' : 'bg-primary-container'}
-                `}
+                className={`h-12 rounded-xl flex-row items-center justify-center gap-2 shadow-sm ${
+                  authState.isLoading
+                    ? 'bg-primary-container/60'
+                    : 'bg-primary-container'
+                }`}
               >
-                {auth.isLoading ? (
-                  <ActivityIndicator color="#00344d" size="small" />
+                {authState.isLoading ? (
+                  <ActivityIndicator
+                    color="#00344d"
+                    size="small"
+                  />
                 ) : (
                   <>
                     <Text className="text-headline-sm text-on-primary font-semibold">
                       Masuk
                     </Text>
-                    <Text className="text-on-primary text-body-default">→</Text>
+
+                    <Text className="text-on-primary text-body-default">
+                      →
+                    </Text>
                   </>
                 )}
               </TouchableOpacity>
@@ -329,7 +466,11 @@ export default function LoginScreen({ authHook, onNavigate }: LoginScreenProps):
             <Text className="text-body-compact text-on-surface-variant">
               Belum punya akun?
             </Text>
-            <TouchableOpacity onPress={goToRegister} activeOpacity={0.7}>
+
+            <TouchableOpacity
+              onPress={goToRegister}
+              activeOpacity={0.7}
+            >
               <Text className="text-body-compact text-primary underline underline-offset-2">
                 Daftar sekarang
               </Text>
@@ -342,6 +483,7 @@ export default function LoginScreen({ authHook, onNavigate }: LoginScreenProps):
         <View className="w-3 h-3 rounded-full border border-outline items-center justify-center">
           <View className="w-1.5 h-1.5 rounded-full bg-outline" />
         </View>
+
         <Text className="text-label-mono-sm text-outline uppercase tracking-widest">
           Terdaftar &amp; Diawasi OJK • 256-Bit SSL
         </Text>

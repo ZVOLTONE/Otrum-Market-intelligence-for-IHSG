@@ -1,5 +1,7 @@
+
 import './global.css';
 import { useState } from 'react';
+import { View, ActivityIndicator } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { useAuth } from './src/auth/useAuth';
@@ -33,8 +35,15 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
-      {auth.isAuthenticated ? (
-        <MarketOverviewScreen user={auth.user} onLogout={logout} />
+      {auth.isLoading ? (
+        <View className="flex-1 items-center justify-center bg-surface">
+          <ActivityIndicator size="large" />
+        </View>
+      ) : auth.isAuthenticated && auth.user ? (
+        <MarketOverviewScreen
+          user={auth.user}
+          onLogout={logout}
+        />
       ) : (
         <AuthFlow authHook={authHook} />
       )}

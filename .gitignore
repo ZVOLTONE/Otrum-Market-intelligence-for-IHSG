@@ -39,3 +39,4 @@ AGENTS.md
 .agents/
 .gemini/
 Docs/
+src/config/firebase.ts
