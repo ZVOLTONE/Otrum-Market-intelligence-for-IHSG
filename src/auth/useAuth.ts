@@ -137,7 +137,6 @@ export function useAuth(): AuthHook {
       auth,
       async (firebaseUser) => {
         if (!firebaseUser) {
-          // Ignore an older signed-out event if a new sign-in already started.
           if (auth.currentUser) return;
 
           setAuth({
@@ -155,7 +154,6 @@ export function useAuth(): AuthHook {
             firebaseUser.email ?? ''
           );
 
-          // Profile reads can finish after logout or after another account signs in.
           if (auth.currentUser?.uid !== firebaseUser.uid) return;
 
           setAuth({
@@ -270,8 +268,7 @@ export function useAuth(): AuthHook {
             createdAt: user.createdAt,
           });
         } catch (profileError: unknown) {
-          // Firebase Auth has already created the account. Sign out so the UI
-          // does not treat a failed profile write as a successful registration.
+
           await signOut(auth);
 
           const code =
@@ -296,8 +293,7 @@ export function useAuth(): AuthHook {
           return { success: false, error: message };
         }
 
-        // Mempertahankan perilaku lama:
-        // setelah register, pengguna kembali ke halaman login.
+
         await signOut(auth);
 
         setAuth({
